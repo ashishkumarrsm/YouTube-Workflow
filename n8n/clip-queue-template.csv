@@ -1,0 +1,2 @@
+title,description,tags,genre,categoryId,driveFileId,rightsNote,rightsConfirmed,madeForKids,status,claimedAt,uploadedAt,youtubeVideoId,errorMessage
+Example title,Example description,"tag1,tag2",education,27,PASTE_DRIVE_FILE_ID,I recorded this myself,false,false,draft,,,,
