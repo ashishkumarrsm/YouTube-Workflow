@@ -1,0 +1,734 @@
+{
+  "name": "Process Source Video",
+  "nodes": [
+    {
+      "id": "workflow-notes",
+      "name": "Workflow Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "content": "## Process Source Video (Phase 3)\nCalled by Video Upload Form. Checks the link and permission, reads YouTube details, blocks duplicates and saves the source. It never downloads video.\nFor Telegram: set telegramChatId in Settings and select a Telegram credential.",
+        "width": 520,
+        "height": 220
+      }
+    },
+    {
+      "id": "when-called",
+      "name": "When Called",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "settings",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "telegramChatId",
+              "name": "telegramChatId",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true
+      }
+    },
+    {
+      "id": "extract-video-id",
+      "name": "Extract Video ID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const input = $('When Called').first().json;\nconst url = String(input.video_url || '').trim();\nconst choice = String(input.permission || '');\nconst note = String(input.permission_note || '').trim();\nconst reject = (message) => [{ json: { ok: false, videoUrl: url, message } }];\nconst permissionType = choice === 'I own this video' ? 'owner'\n  : choice === 'I have permission to edit and republish it' ? 'licensed' : '';\n\nconst parts = url.match(/^(?:https?:\\/\\/)?([^\\/?#\\s]+)(\\/[^?#\\s]*)?(\\?[^#\\s]*)?(?:#\\S*)?$/i);\nif (!parts) return reject('That is not a valid link.');\nconst host = parts[1].toLowerCase().replace(/^(www|m|music)\\./, '');\nconst path = parts[2] || '/';\nconst query = parts[3] || '';\nlet videoId = '';\nif (host === 'youtu.be') {\n  videoId = path.slice(1).replace(/\\/$/, '');\n} else if (host === 'youtube.com') {\n  if (/^\\/shorts\\//i.test(path)) return reject('Shorts links are not supported. Send a full video or a completed livestream.');\n  if (path === '/watch') videoId = (query.match(/[?&]v=([^&]*)/) || [])[1] || '';\n  else videoId = (path.match(/^\\/(?:live|embed)\\/([^\\/]+)\\/?$/) || [])[1] || '';\n} else {\n  return reject('Only YouTube links are supported.');\n}\nif (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) return reject('No valid video ID found. Send a single video link, not a channel or playlist.');\nif (!permissionType) return reject('Stopped: you did not confirm ownership or permission.');\nif (permissionType === 'licensed' && note.length < 10) return reject('Add permission details: who gave permission, and when.');\n\nreturn [{ json: {\n  ok: true,\n  videoId,\n  videoUrl: 'https://www.youtube.com/watch?v=' + videoId,\n  permissionType,\n  permissionNote: note,\n  submittedVia: input.submitted_via || 'form'\n} }];\n"
+      }
+    },
+    {
+      "id": "is-request-valid",
+      "name": "Is Request Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "find-existing-source",
+      "name": "Find Existing Source",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        200
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_SOURCE_TABLE_ID"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "videoId",
+              "condition": "eq",
+              "keyValue": "={{ $json.videoId }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "is-duplicate",
+      "name": "Is Duplicate",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $input.all().some((i) => Boolean(i.json.videoId) && i.json.status !== \"failed\") }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "return-duplicate",
+      "name": "Return Duplicate",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1320,
+        60
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "accepted",
+              "name": "accepted",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "message",
+              "name": "message",
+              "value": "=This video was already submitted. Status: {{ $json.status }}.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "get-video-details",
+      "name": "Get Video Details",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        260
+      ],
+      "parameters": {
+        "url": "https://www.googleapis.com/youtube/v3/videos",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "youTubeOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "part",
+              "value": "snippet,contentDetails,status,liveStreamingDetails"
+            },
+            {
+              "name": "id",
+              "value": "={{ $('Extract Video ID').first().json.videoId }}"
+            }
+          ]
+        }
+      },
+      "executeOnce": true,
+      "retryOnFail": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "get-my-channel",
+      "name": "Get My Channel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        260
+      ],
+      "parameters": {
+        "url": "https://www.googleapis.com/youtube/v3/channels",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "youTubeOAuth2Api",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "part",
+              "value": "id"
+            },
+            {
+              "name": "mine",
+              "value": "true"
+            }
+          ]
+        }
+      },
+      "executeOnce": true,
+      "retryOnFail": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "check-video",
+      "name": "Check Video",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        260
+      ],
+      "parameters": {
+        "jsCode": "const request = $('Extract Video ID').first().json;\nconst video = ($('Get Video Details').first().json.items || [])[0];\nconst myChannels = ($('Get My Channel').first().json.items || []).map((channel) => channel.id);\nconst reject = (message) => [{ json: { ok: false, message } }];\n\nif (!video) return reject('Video not found. It may be private, deleted, or the link may be wrong.');\nconst snippet = video.snippet || {};\nconst status = video.status || {};\nconst live = video.liveStreamingDetails;\nif (snippet.liveBroadcastContent === 'live') return reject('This stream is still live. Submit it after it ends.');\nif (snippet.liveBroadcastContent === 'upcoming') return reject('This stream or premiere has not started yet.');\nif (live && !live.actualEndTime) return reject('This stream has no completed recording yet.');\nif (status.uploadStatus !== 'processed') return reject('YouTube has not finished processing this video, or it was removed or rejected.');\n\nconst length = String((video.contentDetails || {}).duration || '').match(/^P(?:(\\d+)D)?(?:T(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?)?$/);\nconst [days, hours, minutes, seconds] = (length || []).slice(1).map((value) => Number(value || 0));\nconst durationSeconds = length ? days * 86400 + hours * 3600 + minutes * 60 + seconds : 0;\nif (!durationSeconds) return reject('The recording has no duration yet. Try again later.');\nif (request.permissionType === 'owner' && !myChannels.includes(snippet.channelId)) {\n  return reject('This video is not on your connected channel. Choose the permission option and add details.');\n}\n\nconst thumbs = snippet.thumbnails || {};\nconst thumbnail = thumbs.maxres || thumbs.standard || thumbs.high || thumbs.medium || thumbs.default || {};\nreturn [{ json: {\n  ...request,\n  title: snippet.title || '',\n  channelId: snippet.channelId || '',\n  channelTitle: snippet.channelTitle || '',\n  durationSeconds,\n  thumbnailUrl: thumbnail.url || '',\n  publishedAt: snippet.publishedAt,\n  sourceType: live ? 'completed_livestream' : 'video',\n  privacyStatus: status.privacyStatus || ''\n} }];\n"
+      }
+    },
+    {
+      "id": "can-process",
+      "name": "Can Process",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1980,
+        260
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "save-source-video",
+      "name": "Save Source Video",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2200,
+        180
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_SOURCE_TABLE_ID"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "videoId",
+              "condition": "eq",
+              "keyValue": "={{ $json.videoId }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "videoId": "={{ $json.videoId }}",
+            "videoUrl": "={{ $json.videoUrl }}",
+            "title": "={{ $json.title }}",
+            "channelId": "={{ $json.channelId }}",
+            "channelTitle": "={{ $json.channelTitle }}",
+            "durationSeconds": "={{ $json.durationSeconds }}",
+            "thumbnailUrl": "={{ $json.thumbnailUrl }}",
+            "publishedAt": "={{ $json.publishedAt }}",
+            "sourceType": "={{ $json.sourceType }}",
+            "privacyStatus": "={{ $json.privacyStatus }}",
+            "permissionType": "={{ $json.permissionType }}",
+            "permissionNote": "={{ $json.permissionNote }}",
+            "submittedVia": "={{ $json.submittedVia }}",
+            "status": "received",
+            "errorMessage": ""
+          }
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "is-telegram-set-up",
+      "name": "Is Telegram Set Up",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2420,
+        180
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $('Settings').first().json.telegramChatId }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "send-telegram-confirmation",
+      "name": "Send Telegram Confirmation",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2640,
+        80
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Settings').first().json.telegramChatId }}",
+        "text": "=Processing started\nTitle: {{ $('Check Video').first().json.title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}\nDuration: {{ $('Check Video').first().json.durationSeconds }} seconds\n{{ $('Check Video').first().json.videoUrl }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "return-accepted",
+      "name": "Return Accepted",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2860,
+        180
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "accepted",
+              "name": "accepted",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "message",
+              "name": "message",
+              "value": "Accepted",
+              "type": "string"
+            },
+            {
+              "id": "videoId",
+              "name": "videoId",
+              "value": "={{ $('Check Video').first().json.videoId }}",
+              "type": "string"
+            },
+            {
+              "id": "telegramSent",
+              "name": "telegramSent",
+              "value": "={{ $json.ok === true && Boolean($json.result?.message_id) }}",
+              "type": "boolean"
+            }
+          ]
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "return-rejection",
+      "name": "Return Rejection",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2200,
+        460
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "accepted",
+              "name": "accepted",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "message",
+              "name": "message",
+              "value": "={{ $json.message }}",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "mark-failed",
+      "name": "Mark Failed",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2200,
+        640
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_SOURCE_TABLE_ID"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "videoId",
+              "condition": "eq",
+              "keyValue": "={{ $('Extract Video ID').first().json.videoId }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "videoId": "={{ $('Extract Video ID').first().json.videoId }}",
+            "videoUrl": "={{ $('Extract Video ID').first().json.videoUrl }}",
+            "status": "failed",
+            "errorMessage": "={{ String($json.error?.message || $json.error || \"Unknown error\").slice(0, 500) }}"
+          }
+        }
+      },
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "report-failure",
+      "name": "Report Failure",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2420,
+        640
+      ],
+      "parameters": {
+        "errorMessage": "Source intake failed. Check errorMessage in the youtube_source_videos table."
+      }
+    }
+  ],
+  "connections": {
+    "When Called": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Extract Video ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Video ID": {
+      "main": [
+        [
+          {
+            "node": "Is Request Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Request Valid": {
+      "main": [
+        [
+          {
+            "node": "Find Existing Source",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Rejection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Existing Source": {
+      "main": [
+        [
+          {
+            "node": "Is Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Duplicate": {
+      "main": [
+        [
+          {
+            "node": "Return Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Video Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Video Details": {
+      "main": [
+        [
+          {
+            "node": "Get My Channel",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get My Channel": {
+      "main": [
+        [
+          {
+            "node": "Check Video",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Video": {
+      "main": [
+        [
+          {
+            "node": "Can Process",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Can Process": {
+      "main": [
+        [
+          {
+            "node": "Save Source Video",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Rejection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Source Video": {
+      "main": [
+        [
+          {
+            "node": "Is Telegram Set Up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Telegram Set Up": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Telegram Confirmation": {
+      "main": [
+        [
+          {
+            "node": "Return Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Failed": {
+      "main": [
+        [
+          {
+            "node": "Report Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
