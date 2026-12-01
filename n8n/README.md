@@ -26,6 +26,33 @@ No video is downloaded.
 - To resubmit a video, delete its row or set its status to `failed`.
 - The old Drive clip queue form was replaced. It remains in git history.
 
+## Phase 4: viral moment detection
+`detect-viral-moments.json` finds the best Shorts moments in a video that Phase 3 accepted.
+
+Transcript (YouTube captions or Drive SRT/VTT) -> sentences -> Gemini -> score and filter ->
+`youtube_clip_moments` table -> optional Telegram review.
+
+### Setup
+1. Create the data table `youtube_clip_moments` with the columns in `viral-moments-template.csv`
+   (`rank`, `startSeconds`, `endSeconds`, `durationSeconds`, `viralScore` are number, the rest string).
+2. Import the workflow. Select the tables, then YouTube, Google Drive, Gemini and Basic Auth credentials.
+   Gemini on n8n gateway credits uses your n8n credits.
+3. Optional Telegram: set `telegramChatId` in Settings and select a Telegram credential.
+4. Open the form, enter the video ID, and read the results in the moments table.
+
+### Scoring (1 to 100)
+Hook strength 30%, audience interest 25%, emotional impact 15%, clarity 15%, standalone value 15%.
+Three points less above 60 seconds. Clips must be 20 to 90 seconds with a score of 55 or more.
+Maximum moments: 1 under 2 minutes, 3 under 5 minutes, otherwise 5 to 10 by length.
+Gemini gives the part scores. No score guarantees views.
+
+### Limits
+- Clip times are estimated inside each caption line. Check cut points before publishing.
+- Auto captions can be wrong (symbols are often lost). Correct them in an SRT file for subtitles.
+- A transcript with too few words, or mostly `[Music]` or `foreign`, is rejected.
+- To run a video again, change its status from `moments_ready` to `received`.
+  Older moment rows stay in the table.
+
 ## Clip uploader
 `youtube-clip-uploader.json` posts clips listed in the `youtube_clip_queue` data table
 (columns in `clip-queue-template.csv`) to YouTube, hourly from 07:00 to 22:00 IST.
