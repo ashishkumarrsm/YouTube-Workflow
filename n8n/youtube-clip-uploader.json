@@ -121,11 +121,13 @@
           "mappingMode": "defineBelow",
           "value": {
             "status": "uploading",
-            "claimedAt": "={{ $now.toISO() }}",
-            "errorMessage": ""
+            "claimedAt": "={{ $now.toISO() }}"
           }
         }
-      }
+      },
+      "alwaysOutputData": true,
+      "executeOnce": true,
+      "retryOnFail": true
     },
     {
       "id": "node-6",

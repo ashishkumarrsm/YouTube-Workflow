@@ -1,0 +1,367 @@
+{
+  "name": "Video Upload Form",
+  "nodes": [
+    {
+      "id": "node-1",
+      "name": "Video Upload Form",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        208
+      ],
+      "parameters": {
+        "authentication": "basicAuth",
+        "formTitle": "Add Clips to the YouTube Queue",
+        "formDescription": "Paste one clip per line as: Google Drive link | Video title. Up to 50 clips. The genre, description and tags apply to all of them.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Video Genre",
+              "fieldName": "video_genre",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Entertainment"
+                  },
+                  {
+                    "option": "Music"
+                  },
+                  {
+                    "option": "Gaming"
+                  },
+                  {
+                    "option": "Education"
+                  },
+                  {
+                    "option": "Comedy"
+                  },
+                  {
+                    "option": "Film & Animation"
+                  },
+                  {
+                    "option": "Howto & Style"
+                  },
+                  {
+                    "option": "Science & Technology"
+                  },
+                  {
+                    "option": "News & Politics"
+                  },
+                  {
+                    "option": "People & Blogs"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Target Channel",
+              "fieldName": "target_channel",
+              "placeholder": "Name of the YouTube channel this is for",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Clips",
+              "fieldName": "clips",
+              "fieldType": "textarea",
+              "placeholder": "https://drive.google.com/file/d/FILE_ID/view | My first clip",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Video Description",
+              "fieldName": "video_description",
+              "fieldType": "textarea"
+            },
+            {
+              "fieldLabel": "Tags",
+              "fieldName": "video_tags",
+              "placeholder": "Comma separated, e.g. funny, clip, shorts"
+            },
+            {
+              "fieldLabel": "Made For Kids",
+              "fieldName": "made_for_kids",
+              "fieldType": "dropdown",
+              "defaultValue": "No",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "No"
+                  },
+                  {
+                    "option": "Yes"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "I Own These Videos Or Have Permission",
+              "fieldName": "rights_confirmed",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Yes"
+                  },
+                  {
+                    "option": "No"
+                  }
+                ]
+              },
+              "requiredField": true
+            }
+          ]
+        },
+        "responseMode": "lastNode",
+        "options": {
+          "buttonLabel": "Add to Queue",
+          "respondWithOptions": {
+            "values": {
+              "formSubmittedText": "Submitted. New clips are queued for scheduled upload; clips already in the queue are skipped."
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "node-2",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        224,
+        208
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "region_code",
+              "value": "IN",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "default_category_id",
+              "value": "22",
+              "type": "string"
+            },
+            {
+              "id": "a3",
+              "name": "queue_table",
+              "value": "youtube_clip_queue",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "node-3",
+      "name": "Is Rights Confirmed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        448,
+        208
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "rights",
+              "leftValue": "={{ $json.rights_confirmed }}",
+              "rightValue": "Yes",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "node-4",
+      "name": "Split Clips",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        128
+      ],
+      "parameters": {
+        "jsCode": "const form = $input.first().json;\nconst categories = {'Entertainment':'24','Music':'10','Gaming':'20','Education':'27','Comedy':'23','Film & Animation':'1','Howto & Style':'26','Science & Technology':'28','News & Politics':'25','People & Blogs':'22'};\nconst lines = String(form.clips || '').split('\\n').map((line) => line.trim()).filter(Boolean);\nif (lines.length === 0 || lines.length > 50) throw new Error('Add between 1 and 50 clips.');\n\nconst seen = new Set();\nconst clips = [];\nlines.forEach((line, index) => {\n  const cut = line.indexOf('|');\n  const link = cut < 0 ? line : line.slice(0, cut).trim();\n  const title = (cut < 0 ? '' : line.slice(cut + 1).trim()) || ('Clip ' + (index + 1));\n  const found = link.match(/\\/d\\/([\\w-]{20,})/) || link.match(/[?&]id=([\\w-]{20,})/) || link.match(/^([\\w-]{20,})$/);\n  if (!found || !title || title.length > 100) {\n    throw new Error('Line ' + (index + 1) + ' is invalid. Use a Google Drive file link, optionally followed by | title (up to 100 characters).');\n  }\n  if (seen.has(found[1])) return;\n  seen.add(found[1]);\n  clips.push({ json: {\n    title,\n    description: form.video_description || '',\n    tags: form.video_tags || '',\n    genre: form.video_genre,\n    categoryId: categories[form.video_genre] || form.default_category_id,\n    driveFileId: found[1],\n    rightsNote: 'Confirmed on upload form ' + new Date().toISOString().slice(0, 10) + '; channel: ' + form.target_channel,\n    madeForKids: form.made_for_kids === 'Yes'\n  } });\n});\nreturn clips;\n"
+      }
+    },
+    {
+      "id": "node-5",
+      "name": "Skip Queued Clips",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "rowNotExists",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_DATA_TABLE_ID"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "driveFileId",
+              "keyValue": "={{ $json.driveFileId }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "node-6",
+      "name": "Add to Queue",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1120,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_DATA_TABLE_ID"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "title": "={{ $json.title }}",
+            "description": "={{ $json.description }}",
+            "tags": "={{ $json.tags }}",
+            "genre": "={{ $json.genre }}",
+            "categoryId": "={{ $json.categoryId }}",
+            "driveFileId": "={{ $json.driveFileId }}",
+            "madeForKids": "={{ $json.madeForKids }}",
+            "rightsNote": "={{ $json.rightsNote }}",
+            "rightsConfirmed": true,
+            "status": "ready"
+          }
+        }
+      }
+    },
+    {
+      "id": "node-7",
+      "name": "Report Rights Missing",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        672,
+        384
+      ],
+      "parameters": {
+        "errorMessage": "Upload stopped: rights to this video were not confirmed on the form."
+      }
+    },
+    {
+      "id": "node-8",
+      "name": "Workflow Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -192
+      ],
+      "parameters": {
+        "content": "Video Upload Form: paste Drive links and titles. New clips are queued in youtube_clip_queue. The YouTube Clip Uploader workflow posts them on schedule. Select a Basic Auth credential on the form node before publishing.",
+        "width": 520,
+        "height": 200
+      }
+    }
+  ],
+  "connections": {
+    "Video Upload Form": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Is Rights Confirmed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Rights Confirmed": {
+      "main": [
+        [
+          {
+            "node": "Split Clips",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Report Rights Missing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Clips": {
+      "main": [
+        [
+          {
+            "node": "Skip Queued Clips",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip Queued Clips": {
+      "main": [
+        [
+          {
+            "node": "Add to Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
