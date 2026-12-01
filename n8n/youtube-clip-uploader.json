@@ -1,0 +1,389 @@
+{
+  "name": "YouTube Clip Uploader",
+  "nodes": [
+    {
+      "id": "node-1",
+      "name": "Hourly 07:00-22:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        128
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7-22 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "node-2",
+      "name": "Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        128
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "limit",
+              "name": "dailyLimit",
+              "value": 10,
+              "type": "number"
+            },
+            {
+              "id": "privacy",
+              "name": "privacyStatus",
+              "value": "private",
+              "type": "string"
+            },
+            {
+              "id": "region",
+              "name": "regionCode",
+              "value": "IN",
+              "type": "string"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "node-3",
+      "name": "Get Clip Queue",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_DATA_TABLE_ID"
+        },
+        "returnAll": true
+      }
+    },
+    {
+      "id": "node-4",
+      "name": "Pick Next Clip",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        128
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "\nconst settings = $('Settings').first().json;\nconst rows = $input.all().map((item) => item.json);\nconst zone = 'Asia/Kolkata';\nconst dayOf = (value) => value ? new Date(value).toLocaleDateString('en-CA', { timeZone: zone }) : '';\nconst today = dayOf(Date.now());\nconst text = (value) => String(value || '').trim();\nconst status = (row) => text(row.status).toLowerCase();\nconst genreOf = (row) => text(row.genre).toLowerCase();\n\n// Uploads done or started today count toward the daily limit\nconst usedToday = rows.filter((row) =>\n  (status(row) === 'uploaded' && dayOf(row.uploadedAt) === today) ||\n  (status(row) !== 'uploaded' && dayOf(row.claimedAt) === today));\nif (usedToday.length >= settings.dailyLimit) return [];\n\n// Only clips with a recorded permission are eligible\nconst ready = rows.filter((row) =>\n  status(row) === 'ready' && row.rightsConfirmed === true &&\n  text(row.rightsNote) && text(row.title) && text(row.driveFileId));\nif (ready.length === 0) return [];\n\n// Rotate genres: avoid the last one, then prefer the least used today\nconst last = rows.filter((row) => row.claimedAt)\n  .sort((a, b) => new Date(b.claimedAt) - new Date(a.claimedAt))[0];\nconst countToday = (row) => usedToday.filter((used) => genreOf(used) === genreOf(row)).length;\nconst repeats = (row) => last && genreOf(last) === genreOf(row) ? 1 : 0;\nready.sort((a, b) => repeats(a) - repeats(b) || countToday(a) - countToday(b) || a.id - b.id);\n\nreturn [{ json: ready[0] }];\n"
+      }
+    },
+    {
+      "id": "node-5",
+      "name": "Mark Uploading",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        896,
+        128
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_DATA_TABLE_ID"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "uploading",
+            "claimedAt": "={{ $now.toISO() }}",
+            "errorMessage": ""
+          }
+        }
+      }
+    },
+    {
+      "id": "node-6",
+      "name": "Download Clip from Drive",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1120,
+        128
+      ],
+      "parameters": {
+        "resource": "file",
+        "operation": "download",
+        "authentication": "oAuth2",
+        "fileId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Pick Next Clip').first().json.driveFileId.trim() }}"
+        },
+        "options": {
+          "binaryPropertyName": "data"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "node-7",
+      "name": "Upload to YouTube",
+      "type": "n8n-nodes-base.youTube",
+      "typeVersion": 1,
+      "position": [
+        1344,
+        48
+      ],
+      "parameters": {
+        "resource": "video",
+        "operation": "upload",
+        "title": "={{ $('Pick Next Clip').first().json.title.trim().slice(0, 100) }}",
+        "regionCode": "={{ $('Settings').first().json.regionCode }}",
+        "categoryId": "={{ $('Pick Next Clip').first().json.categoryId || '22' }}",
+        "binaryProperty": "data",
+        "options": {
+          "description": "={{ $('Pick Next Clip').first().json.description || '' }}",
+          "tags": "={{ $('Pick Next Clip').first().json.tags || '' }}",
+          "privacyStatus": "={{ $('Settings').first().json.privacyStatus }}",
+          "selfDeclaredMadeForKids": "={{ $('Pick Next Clip').first().json.madeForKids === true }}",
+          "notifySubscribers": false
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "node-8",
+      "name": "Mark Uploaded",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1568,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_DATA_TABLE_ID"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Pick Next Clip').first().json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "uploaded",
+            "uploadedAt": "={{ $now.toISO() }}",
+            "youtubeVideoId": "={{ $json.uploadId }}"
+          }
+        }
+      }
+    },
+    {
+      "id": "node-9",
+      "name": "Mark Failed",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1568,
+        224
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_DATA_TABLE_ID"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Pick Next Clip').first().json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "failed",
+            "errorMessage": "={{ String($json.error?.message || $json.error || \"Unknown error\").slice(0, 500) }}"
+          }
+        }
+      }
+    },
+    {
+      "id": "node-10",
+      "name": "Report Failure",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1792,
+        224
+      ],
+      "parameters": {
+        "errorMessage": "Clip upload failed. Check errorMessage in the youtube_clip_queue table."
+      }
+    },
+    {
+      "id": "node-11",
+      "name": "Setup Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -340
+      ],
+      "parameters": {
+        "content": "## YouTube Clip Uploader\n1. Add one row per clip in the data table **youtube_clip_queue**.\n2. Use only clips you made or have permission to publish. Fill **rightsNote** and tick **rightsConfirmed**.\n3. Set **status** to ready.\n4. Change dailyLimit / privacy in **Settings**. The schedule allows up to 16 runs a day.\nFailed rows are not retried automatically. Check YouTube before setting them back to ready.",
+        "color": 4,
+        "width": 520,
+        "height": 260
+      }
+    }
+  ],
+  "connections": {
+    "Hourly 07:00-22:00": {
+      "main": [
+        [
+          {
+            "node": "Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings": {
+      "main": [
+        [
+          {
+            "node": "Get Clip Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Clip Queue": {
+      "main": [
+        [
+          {
+            "node": "Pick Next Clip",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Next Clip": {
+      "main": [
+        [
+          {
+            "node": "Mark Uploading",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Uploading": {
+      "main": [
+        [
+          {
+            "node": "Download Clip from Drive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Clip from Drive": {
+      "main": [
+        [
+          {
+            "node": "Upload to YouTube",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload to YouTube": {
+      "main": [
+        [
+          {
+            "node": "Mark Uploaded",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Failed": {
+      "main": [
+        [
+          {
+            "node": "Report Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Kolkata"
+  }
+}
