@@ -53,6 +53,31 @@ Gemini gives the part scores. No score guarantees views.
 - To run a video again, change its status from `moments_ready` to `received`.
   Older moment rows stay in the table.
 
+## Phase 6: Shorts metadata
+`generate-shorts-metadata.json` writes title, description, hashtags, search keywords, thumbnail idea and
+pinned comment for every moment of a video (status `pending_review`), using Gemini.
+
+### Setup
+1. Create the data table `youtube_clip_metadata` with the columns in `clip-metadata-template.csv` (all string).
+2. Import the workflow. Select the three tables (source, moments, metadata), then Gemini, Google Drive
+   and Basic Auth credentials. Set `driveFolderId` in Settings (`root` is My Drive).
+   Gemini on n8n gateway credits uses your n8n credits.
+3. Open the form, enter the video ID. Results go to the table and one JSON file per clip in Drive.
+   Moment status becomes `metadata_ready` or `metadata_failed`. Failed ones can be run again.
+
+### Rules checked in code
+- Language must be English, Hindi or Hinglish, and all text is written in it.
+- Title 8 to 100 characters, no clickbait phrases or all-caps words.
+- Quotes must appear in the clip transcript. Numbers must appear in the transcript, hook or video title.
+- 3 to 5 topic hashtags (generic ones like fyp or viral are removed) plus #Shorts. At least 5 keywords.
+- No two clips may share a title or description.
+
+### Limits
+- These are AI drafts. A person must read them before upload. The checks cannot prove a title is accurate.
+- Auto captions can contain mistakes that carry into the text.
+- Failed clips also get a JSON file in Drive that shows the error.
+- Thumbnail concept is text only. No image is made.
+
 ## Clip uploader
 `youtube-clip-uploader.json` posts clips listed in the `youtube_clip_queue` data table
 (columns in `clip-queue-template.csv`) to YouTube, hourly from 07:00 to 22:00 IST.
